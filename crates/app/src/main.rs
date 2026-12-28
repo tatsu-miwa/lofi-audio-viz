@@ -1,3 +1,4 @@
+mod audio;
 mod cli;
 mod renderer;
 
@@ -7,7 +8,8 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use clap::Parser;
 use textgroove_core::{
-    CellMode, GpuCell, GridSim, GridSize, PALETTES, PRESETS, Quality, SyntheticSignal,
+    AudioFeatures, CellMode, GpuCell, GridSim, GridSize, PALETTES, PRESETS, Quality,
+    SyntheticSignal,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -16,14 +18,65 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
-use crate::cli::Cli;
+use crate::audio::blackhole::BlackholeCapture;
+use crate::cli::{Cli, InputMode};
 use crate::renderer::Renderer;
+
+enum AudioSource {
+    Demo(SyntheticSignal),
+    Blackhole(BlackholeCapture),
+    #[cfg(target_os = "macos")]
+    Sck(crate::audio::sck::SckCapture),
+}
+
+impl AudioSource {
+    fn from_cli(cli: &Cli) -> Self {
+        match cli.input {
+            InputMode::Demo => Self::Demo(SyntheticSignal::new(118.0)),
+            InputMode::Blackhole => match BlackholeCapture::start(cli.device.as_deref()) {
+                Ok(cap) => Self::Blackhole(cap),
+                Err(err) => {
+                    eprintln!("textgroove: {err}");
+                    eprintln!("textgroove: falling back to synthetic demo signal.");
+                    Self::Demo(SyntheticSignal::new(118.0))
+                }
+            },
+            InputMode::Sck => {
+                #[cfg(target_os = "macos")]
+                {
+                    match crate::audio::sck::SckCapture::start() {
+                        Ok(cap) => Self::Sck(cap),
+                        Err(err) => {
+                            eprintln!("textgroove: {err}");
+                            eprintln!("textgroove: falling back to synthetic demo signal.");
+                            Self::Demo(SyntheticSignal::new(118.0))
+                        }
+                    }
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    eprintln!("textgroove: ScreenCaptureKit is only available on macOS; using demo signal.");
+                    Self::Demo(SyntheticSignal::new(118.0))
+                }
+            }
+        }
+    }
+
+    fn next_features(&mut self, dt: f32) -> AudioFeatures {
+        match self {
+            AudioSource::Demo(synth) => synth.next_features(dt),
+            AudioSource::Blackhole(cap) => cap.worker.features().take(),
+            #[cfg(target_os = "macos")]
+            AudioSource::Sck(cap) => cap.features().take(),
+        }
+    }
+}
 
 struct App {
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
     sim: GridSim,
-    synth: SyntheticSignal,
+    audio: AudioSource,
     gpu_cells: Vec<GpuCell>,
     quality: Quality,
     grid_size: GridSize,
@@ -40,12 +93,13 @@ impl App {
     fn new(cli: Cli) -> Self {
         let (grid_size, quality) = cli.initial_grid_and_quality();
         let fps = cli.fps.clamp(1, 240);
+        let audio = AudioSource::from_cli(&cli);
         let now = Instant::now();
         Self {
             window: None,
             renderer: None,
             sim: GridSim::new(grid_size),
-            synth: SyntheticSignal::new(118.0),
+            audio,
             gpu_cells: Vec::with_capacity(grid_size.cell_count()),
             quality,
             grid_size,
@@ -92,7 +146,7 @@ impl App {
 
         let preset = &PRESETS[self.preset_idx];
         if !self.paused {
-            let features = self.synth.next_features(dt);
+            let features = self.audio.next_features(dt);
             if features.beat && preset.beat_cycle_palette {
                 self.palette_idx = (self.palette_idx + 1) % PALETTES.len();
             }
