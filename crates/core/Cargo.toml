@@ -1,0 +1,12 @@
+[package]
+name = "textgroove-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+dasp.workspace = true
+font8x8.workspace = true
+spectrum-analyzer.workspace = true
