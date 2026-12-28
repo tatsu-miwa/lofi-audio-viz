@@ -62,15 +62,35 @@ impl AudioSource {
         }
     }
 
-    fn next_features(&mut self, dt: f32) -> AudioFeatures {
+    fn set_sensitivity(&self, value: f32) {
         match self {
-            AudioSource::Demo(synth) => synth.next_features(dt),
+            AudioSource::Demo(_) => {}
+            AudioSource::Blackhole(cap) => cap.worker.set_sensitivity(value),
+            #[cfg(target_os = "macos")]
+            AudioSource::Sck(cap) => cap.set_sensitivity(value),
+        }
+    }
+
+    fn next_features(&mut self, dt: f32, sensitivity: f32) -> AudioFeatures {
+        match self {
+            // Real inputs apply the gain on the DSP thread instead.
+            AudioSource::Demo(synth) => {
+                let mut features = synth.next_features(dt);
+                features.scale(sensitivity);
+                features
+            }
             AudioSource::Blackhole(cap) => cap.worker.features().take(),
             #[cfg(target_os = "macos")]
             AudioSource::Sck(cap) => cap.features().take(),
         }
     }
 }
+
+/// Selectable input gains, roughly 1.4x apart.
+const SENSITIVITY: [f32; 11] = [0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 2.0, 2.8, 4.0, 5.6, 8.0];
+const SENSITIVITY_DEFAULT: usize = 4;
+/// How long a status message stays on screen.
+const HUD_DURATION: Duration = Duration::from_secs(2);
 
 struct App {
     window: Option<Arc<Window>>,
@@ -84,6 +104,9 @@ struct App {
     palette_idx: usize,
     preset_idx: usize,
     paused: bool,
+    sensitivity_idx: usize,
+    hud_text: String,
+    hud_until: Instant,
     frame_interval: Duration,
     last_frame: Instant,
     next_frame: Instant,
@@ -107,36 +130,58 @@ impl App {
             palette_idx: PRESETS[0].palette_index,
             preset_idx: 0,
             paused: false,
+            sensitivity_idx: SENSITIVITY_DEFAULT,
+            hud_text: String::new(),
+            hud_until: now,
             frame_interval: Duration::from_secs_f64(1.0 / fps as f64),
             last_frame: now,
             next_frame: now,
         }
     }
 
+    /// Shows a message on screen (and in the terminal).
+    fn notify(&mut self, message: String) {
+        eprintln!("textgroove: {message}");
+        self.hud_text = message;
+        self.hud_until = Instant::now() + HUD_DURATION;
+    }
+
+    fn set_palette(&mut self, idx: usize) {
+        self.palette_idx = idx;
+        self.notify(format!("Palette {}: {}", idx + 1, PALETTES[idx].name));
+    }
+
+    fn step_sensitivity(&mut self, step: isize) {
+        self.sensitivity_idx = self
+            .sensitivity_idx
+            .saturating_add_signed(step)
+            .min(SENSITIVITY.len() - 1);
+        let value = SENSITIVITY[self.sensitivity_idx];
+        self.audio.set_sensitivity(value);
+        let filled = "#".repeat(self.sensitivity_idx + 1);
+        let empty = "-".repeat(SENSITIVITY.len() - 1 - self.sensitivity_idx);
+        self.notify(format!("Sensitivity [{filled}{empty}] {value}x"));
+    }
+
     fn apply_quality(&mut self, next: Quality) {
-        if next == self.quality && self.grid_size == next.grid_size() {
-            return;
-        }
         self.quality = next;
         self.grid_size = next.grid_size();
         self.sim.resize(self.grid_size);
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.set_grid_size(self.grid_size);
         }
-        eprintln!(
-            "textgroove: grid {} ({})",
-            self.grid_size,
-            self.quality.label()
-        );
+        self.notify(format!("Grid {} ({})", self.grid_size, self.quality.label()));
     }
 
     fn cycle_preset(&mut self) {
         self.preset_idx = (self.preset_idx + 1) % PRESETS.len();
         self.palette_idx = PRESETS[self.preset_idx].palette_index % PALETTES.len();
-        eprintln!(
-            "textgroove: preset '{}' (palette '{}')",
-            PRESETS[self.preset_idx].name, PALETTES[self.palette_idx].name
-        );
+        self.notify(format!(
+            "Preset {}/{}: {}",
+            self.preset_idx + 1,
+            PRESETS.len(),
+            PRESETS[self.preset_idx].name
+        ));
     }
 
     fn render_frame(&mut self) {
@@ -146,7 +191,9 @@ impl App {
 
         let preset = &PRESETS[self.preset_idx];
         if !self.paused {
-            let features = self.audio.next_features(dt);
+            let features = self
+                .audio
+                .next_features(dt, SENSITIVITY[self.sensitivity_idx]);
             if features.beat && preset.beat_cycle_palette {
                 self.palette_idx = (self.palette_idx + 1) % PALETTES.len();
             }
@@ -156,8 +203,18 @@ impl App {
         let palette = &PALETTES[self.palette_idx];
         self.sim.write_gpu_cells(&mut self.gpu_cells, palette, preset);
 
+        // A pause stays labelled after other messages have expired.
+        let hud = if now < self.hud_until {
+            self.hud_text.as_str()
+        } else if self.paused {
+            "Paused"
+        } else {
+            ""
+        };
+
         if let Some(renderer) = self.renderer.as_mut() {
-            if !renderer.render(&self.gpu_cells, self.cell_mode, palette.background_f32()) {
+            let background = palette.background_f32();
+            if !renderer.render(&self.gpu_cells, self.cell_mode, background, hud) {
                 if let Some(win) = self.window.as_ref() {
                     let s = win.inner_size();
                     renderer.resize_surface(s.width, s.height);
@@ -207,31 +264,18 @@ impl ApplicationHandler for App {
                     Key::Named(NamedKey::Escape) => event_loop.exit(),
                     Key::Named(NamedKey::Space) => {
                         self.paused = !self.paused;
-                        eprintln!(
-                            "textgroove: {}",
-                            if self.paused { "paused" } else { "resumed" }
-                        );
+                        self.notify(if self.paused { "Paused" } else { "Resumed" }.into());
                     }
                     Key::Named(NamedKey::Tab) => self.cycle_preset(),
+                    Key::Named(NamedKey::ArrowUp) => self.step_sensitivity(1),
+                    Key::Named(NamedKey::ArrowDown) => self.step_sensitivity(-1),
                     Key::Character(c) => match c.to_ascii_lowercase().as_str() {
                         "q" => event_loop.exit(),
                         "p" => self.cycle_preset(),
-                        "1" => {
-                            self.palette_idx = 0;
-                            eprintln!("textgroove: palette '{}'", PALETTES[0].name);
-                        }
-                        "2" => {
-                            self.palette_idx = 1;
-                            eprintln!("textgroove: palette '{}'", PALETTES[1].name);
-                        }
-                        "3" => {
-                            self.palette_idx = 2;
-                            eprintln!("textgroove: palette '{}'", PALETTES[2].name);
-                        }
-                        "4" => {
-                            self.palette_idx = 3;
-                            eprintln!("textgroove: palette '{}'", PALETTES[3].name);
-                        }
+                        "1" => self.set_palette(0),
+                        "2" => self.set_palette(1),
+                        "3" => self.set_palette(2),
+                        "4" => self.set_palette(3),
                         "-" | "[" => self.apply_quality(self.quality.step_down()),
                         "+" | "=" | "]" => self.apply_quality(self.quality.step_up()),
                         "f" => {
@@ -248,7 +292,7 @@ impl ApplicationHandler for App {
                                 CellMode::Glyph => CellMode::Pixel,
                                 CellMode::Pixel => CellMode::Glyph,
                             };
-                            eprintln!("textgroove: cellmode {}", self.cell_mode);
+                            self.notify(format!("Cell mode: {}", self.cell_mode));
                         }
                         _ => {}
                     },

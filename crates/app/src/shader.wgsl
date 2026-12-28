@@ -9,6 +9,8 @@ struct Uniforms {
     rect_w: f32,
     rect_h: f32,
     bg_color: vec4<f32>,
+    hud_len: u32,
+    hud_scale: u32, // screen pixels per font pixel
 }
 
 struct Cell {
@@ -19,6 +21,7 @@ struct Cell {
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> cells: array<Cell>;
 @group(0) @binding(2) var atlas_tex: texture_2d<f32>;
+@group(0) @binding(3) var<storage, read> hud: array<u32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -51,6 +54,25 @@ fn unpack_rgba8(packed: u32) -> vec4<f32> {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    // Status text sits on top of the grid, at its own pixel scale so it stays
+    // readable at every grid resolution.
+    if (u.hud_len > 0u) {
+        let s = i32(u.hud_scale);
+        // Position in font pixels, relative to the first character.
+        let p = vec2<i32>(floor(in.pos.xy / f32(s))) - vec2<i32>(8, 8);
+        let width = i32(u.hud_len) * 8;
+        if (p.x >= -3 && p.y >= -3 && p.x < width + 3 && p.y < 11) {
+            if (p.x >= 0 && p.y >= 0 && p.x < width && p.y < 8) {
+                let glyph = hud[p.x / 8];
+                let texel = vec2<i32>(i32(glyph) * 8 + p.x % 8, p.y);
+                if (textureLoad(atlas_tex, texel, 0).r > 0.5) {
+                    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+                }
+            }
+            return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        }
+    }
+
     // Black letterbox bars outside the scaled grid rectangle.
     let local = (in.uv - vec2<f32>(u.rect_x, u.rect_y)) / vec2<f32>(u.rect_w, u.rect_h);
     if (local.x < 0.0 || local.x >= 1.0 || local.y < 0.0 || local.y >= 1.0) {

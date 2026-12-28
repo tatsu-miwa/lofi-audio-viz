@@ -5,6 +5,7 @@ use spectrum_analyzer::{FrequencyLimit, samples_fft_to_spectrum};
 
 pub const FFT_SIZE: usize = 2048;
 pub const SPECTRUM_BINS: usize = 32;
+pub const WAVEFORM_LEN: usize = 128;
 const FLUX_HISTORY_LEN: usize = 43; // ~0.7s at 60 fps
 
 /// Per-frame audio analysis features passed from the DSP thread to the simulation.
@@ -30,6 +31,8 @@ pub struct AudioFeatures {
     pub beat_pulse: f32,
     /// Log-spaced spectrum bar heights (0..1)
     pub spectrum: [f32; SPECTRUM_BINS],
+    /// Recent mono waveform (-1..1), auto-gained for display
+    pub waveform: [f32; WAVEFORM_LEN],
 }
 
 impl Default for AudioFeatures {
@@ -45,6 +48,30 @@ impl Default for AudioFeatures {
             beat: false,
             beat_pulse: 0.0,
             spectrum: [0.0; SPECTRUM_BINS],
+            waveform: [0.0; WAVEFORM_LEN],
+        }
+    }
+}
+
+impl AudioFeatures {
+    /// Applies a sensitivity gain to already-analyzed features (demo signal).
+    pub fn scale(&mut self, gain: f32) {
+        for level in [
+            &mut self.sub_bass,
+            &mut self.bass,
+            &mut self.mid,
+            &mut self.high_mid,
+            &mut self.treble,
+            &mut self.energy,
+        ] {
+            *level = (*level * gain).min(1.5);
+        }
+        self.beat_pulse = (self.beat_pulse * gain).min(1.0);
+        for bin in &mut self.spectrum {
+            *bin = (*bin * gain).min(1.0);
+        }
+        for sample in &mut self.waveform {
+            *sample = (*sample * gain.sqrt()).clamp(-1.0, 1.0);
         }
     }
 }
@@ -86,6 +113,7 @@ pub struct DspAnalyzer {
     beat_pulse: f32,
     smoothed_bands: [f32; 5],
     smoothed_spectrum: [f32; SPECTRUM_BINS],
+    sensitivity: f32,
 }
 
 impl DspAnalyzer {
@@ -103,7 +131,13 @@ impl DspAnalyzer {
             beat_pulse: 0.0,
             smoothed_bands: [0.0; 5],
             smoothed_spectrum: [0.0; SPECTRUM_BINS],
+            sensitivity: 1.0,
         }
+    }
+
+    /// Input gain for the visuals; above 1.0 also makes beats trigger more easily.
+    pub fn set_sensitivity(&mut self, sensitivity: f32) {
+        self.sensitivity = sensitivity.clamp(0.1, 10.0);
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: u32) {
@@ -197,7 +231,7 @@ impl DspAnalyzer {
             } else {
                 0.0
             };
-            let target = (avg * gains[i]).clamp(0.0, 1.5);
+            let target = (avg * gains[i] * self.sensitivity).clamp(0.0, 1.5);
             let alpha = if target > self.smoothed_bands[i] {
                 0.55
             } else {
@@ -213,7 +247,7 @@ impl DspAnalyzer {
                 0.0
             };
             let tilt = 0.22 + (i as f32 / SPECTRUM_BINS as f32) * 0.55;
-            let target = (avg * tilt).clamp(0.0, 1.0);
+            let target = (avg * tilt * self.sensitivity).clamp(0.0, 1.0);
             let alpha = if target > self.smoothed_spectrum[i] {
                 0.60
             } else {
@@ -223,6 +257,7 @@ impl DspAnalyzer {
         }
 
         // Adaptive threshold beat detection over sliding flux history.
+        let flux = flux * self.sensitivity;
         let beat = self.detect_beat(flux);
         if beat {
             self.beat_pulse = 1.0;
@@ -248,7 +283,24 @@ impl DspAnalyzer {
             beat,
             beat_pulse: self.beat_pulse,
             spectrum: self.smoothed_spectrum,
+            waveform: self.display_waveform(),
         }
+    }
+
+    /// Downsamples the newest audio, starting on a rising zero crossing so the
+    /// trace holds still. Expects `window_input` to be linearized.
+    fn display_waveform(&self) -> [f32; WAVEFORM_LEN] {
+        const STRIDE: usize = 8;
+        const SPAN: usize = WAVEFORM_LEN * STRIDE;
+        let latest = FFT_SIZE - SPAN;
+        let start = (latest.saturating_sub(512)..latest)
+            .rev()
+            .find(|&i| self.window_input[i] <= 0.0 && self.window_input[i + 1] > 0.0)
+            .unwrap_or(latest);
+        let samples = &self.window_input[start..start + SPAN];
+        let peak = samples.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+        let gain = self.sensitivity.sqrt() / peak.max(0.05);
+        std::array::from_fn(|i| (samples[i * STRIDE] * gain).clamp(-1.0, 1.0))
     }
 
     fn detect_beat(&mut self, flux: f32) -> bool {
@@ -278,7 +330,7 @@ impl DspAnalyzer {
             return false;
         }
 
-        let threshold = (mean + stddev * 1.45).max(0.8);
+        let threshold = (mean + stddev * 1.45 / self.sensitivity.sqrt()).max(0.8);
         if self.flux_count >= 8 && flux > threshold {
             // ~180 ms minimum spacing at 60 fps
             self.beat_cooldown = 11;
@@ -346,6 +398,11 @@ impl SyntheticSignal {
             beat,
             beat_pulse: self.beat_pulse,
             spectrum,
+            waveform: std::array::from_fn(|i| {
+                let x = i as f32 / WAVEFORM_LEN as f32;
+                (x * 19.0 + t * 6.0).sin() * (0.35 + 0.4 * self.beat_pulse)
+                    + (x * 53.0 - t * 11.0).sin() * 0.2 * treble
+            }),
         }
     }
 }

@@ -2,7 +2,7 @@ pub mod blackhole;
 #[cfg(target_os = "macos")]
 pub mod sck;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -64,6 +64,8 @@ pub struct DspWorker {
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
     features: SharedFeatures,
+    /// `f32` bits, so the UI thread can change it without locking.
+    sensitivity: Arc<AtomicU32>,
 }
 
 impl DspWorker {
@@ -72,6 +74,8 @@ impl DspWorker {
         let stop_flag = Arc::clone(&stop);
         let features = SharedFeatures::new();
         let out_features = features.clone();
+        let sensitivity = Arc::new(AtomicU32::new(1.0f32.to_bits()));
+        let gain = Arc::clone(&sensitivity);
 
         let handle = thread::Builder::new()
             .name("textgroove-dsp".into())
@@ -91,6 +95,7 @@ impl DspWorker {
                             analyzer.push_mono(&mono);
                         }
                     }
+                    analyzer.set_sensitivity(f32::from_bits(gain.load(Ordering::Relaxed)));
                     let feat = analyzer.analyze();
                     out_features.store(feat);
                     thread::sleep(tick);
@@ -102,7 +107,12 @@ impl DspWorker {
             stop,
             handle: Some(handle),
             features,
+            sensitivity,
         }
+    }
+
+    pub fn set_sensitivity(&self, value: f32) {
+        self.sensitivity.store(value.to_bits(), Ordering::Relaxed);
     }
 
     pub fn features(&self) -> &SharedFeatures {

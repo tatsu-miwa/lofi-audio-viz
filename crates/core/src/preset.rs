@@ -11,6 +11,22 @@ pub enum PatternKind {
     HorizonSpectrum,
     /// Chunky concentric tunnel vortex driven by beat & energy.
     MatrixTunnel,
+    /// Stars streaking outward, faster with bass.
+    Starfield,
+    /// The live waveform as a glowing trace.
+    Oscilloscope,
+    /// Rising flames fed by the low end and spectrum.
+    Fire,
+    /// Eight-way mirrored interference pattern.
+    Kaleidoscope,
+    /// Falling character columns, tail length follows the spectrum.
+    Rain,
+    /// Spinning, zooming checkerboard.
+    Rotozoomer,
+    /// Merging blobs, one per frequency band.
+    Metaballs,
+    /// Two drifting ring sources interfering.
+    Moire,
 }
 
 /// Data-driven preset definition (can later be loaded from config files).
@@ -33,7 +49,7 @@ pub struct Preset {
     pub hue_speed: f32,
 }
 
-pub const PRESETS: [Preset; 4] = [
+pub const PRESETS: [Preset; 12] = [
     Preset {
         name: "Radial Pulse",
         pattern: PatternKind::RadialPulse,
@@ -71,11 +87,99 @@ pub const PRESETS: [Preset; 4] = [
         name: "Matrix Tunnel",
         pattern: PatternKind::MatrixTunnel,
         glyph_ramp: GlyphRamp::Blocks,
-        decay: 0.90,
-        feedback: 0.50,
+        decay: 0.55,
+        feedback: 0.20,
         palette_index: 2, // Green CRT
         beat_hue_shift: 0.12,
         beat_cycle_palette: false,
         hue_speed: 0.06,
+    },
+    Preset {
+        name: "Starfield",
+        pattern: PatternKind::Starfield,
+        glyph_ramp: GlyphRamp::Ascii,
+        decay: 0.62,
+        feedback: 0.0,
+        palette_index: 3,
+        beat_hue_shift: 0.1,
+        beat_cycle_palette: false,
+        hue_speed: 0.03,
+    },
+    Preset {
+        name: "Oscilloscope",
+        pattern: PatternKind::Oscilloscope,
+        glyph_ramp: GlyphRamp::Hybrid,
+        decay: 0.60,
+        feedback: 0.2,
+        palette_index: 2,
+        beat_hue_shift: 0.1,
+        beat_cycle_palette: false,
+        hue_speed: 0.05,
+    },
+    Preset {
+        name: "Fire",
+        pattern: PatternKind::Fire,
+        glyph_ramp: GlyphRamp::Hybrid,
+        decay: 0.975,
+        feedback: 1.0,
+        palette_index: 1,
+        beat_hue_shift: 0.0,
+        beat_cycle_palette: false,
+        hue_speed: 0.0,
+    },
+    Preset {
+        name: "Kaleidoscope",
+        pattern: PatternKind::Kaleidoscope,
+        glyph_ramp: GlyphRamp::Blocks,
+        decay: 0.60,
+        feedback: 0.2,
+        palette_index: 3,
+        beat_hue_shift: 0.2,
+        beat_cycle_palette: false,
+        hue_speed: 0.08,
+    },
+    Preset {
+        name: "Rain",
+        pattern: PatternKind::Rain,
+        glyph_ramp: GlyphRamp::Ascii,
+        decay: 0.55,
+        feedback: 0.0,
+        palette_index: 2,
+        beat_hue_shift: 0.0,
+        beat_cycle_palette: false,
+        hue_speed: 0.0,
+    },
+    Preset {
+        name: "Rotozoomer",
+        pattern: PatternKind::Rotozoomer,
+        glyph_ramp: GlyphRamp::Blocks,
+        decay: 0.40,
+        feedback: 0.1,
+        palette_index: 0,
+        beat_hue_shift: 0.2,
+        beat_cycle_palette: false,
+        hue_speed: 0.05,
+    },
+    Preset {
+        name: "Metaballs",
+        pattern: PatternKind::Metaballs,
+        glyph_ramp: GlyphRamp::Hybrid,
+        decay: 0.75,
+        feedback: 0.3,
+        palette_index: 3,
+        beat_hue_shift: 0.12,
+        beat_cycle_palette: false,
+        hue_speed: 0.06,
+    },
+    Preset {
+        name: "Moiré",
+        pattern: PatternKind::Moire,
+        glyph_ramp: GlyphRamp::Blocks,
+        decay: 0.50,
+        feedback: 0.1,
+        palette_index: 0,
+        beat_hue_shift: 0.15,
+        beat_cycle_palette: true,
+        hue_speed: 0.05,
     },
 ];

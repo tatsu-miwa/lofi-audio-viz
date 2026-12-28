@@ -304,6 +304,10 @@ impl SckCapture {
     pub fn features(&self) -> &SharedFeatures {
         self.worker.features()
     }
+
+    pub fn set_sensitivity(&self, value: f32) {
+        self.worker.set_sensitivity(value);
+    }
 }
 
 impl Drop for SckCapture {

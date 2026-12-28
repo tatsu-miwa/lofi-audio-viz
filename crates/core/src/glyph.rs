@@ -41,6 +41,21 @@ impl GlyphRamp {
     }
 }
 
+/// Printable ASCII is appended after `ATLAS_CHARS` for on-screen text.
+const TEXT_BASE: u32 = ATLAS_CHARS.len() as u32;
+const TEXT_FIRST: u32 = ' ' as u32;
+const TEXT_LAST: u32 = '~' as u32;
+
+/// Atlas index of a text character. Non-ASCII falls back to a plain equivalent.
+pub fn text_glyph(ch: char) -> u32 {
+    let code = match ch {
+        ' '..='~' => ch as u32,
+        'é' => 'e' as u32,
+        _ => '?' as u32,
+    };
+    TEXT_BASE + code - TEXT_FIRST
+}
+
 /// Generated 8-bit monochrome glyph atlas (`R8Unorm`).
 pub struct GlyphAtlas {
     pub width: u32,
@@ -68,12 +83,13 @@ fn glyph_bitmap(ch: char) -> [u8; 8] {
 
 /// Builds a horizontal strip glyph atlas from `font8x8` + CP437 block shades.
 pub fn build_atlas() -> GlyphAtlas {
-    let glyph_count = ATLAS_CHARS.len() as u32;
+    let glyph_count = TEXT_BASE + TEXT_LAST - TEXT_FIRST + 1;
     let width = glyph_count * GLYPH_WIDTH as u32;
     let height = GLYPH_HEIGHT as u32;
     let mut pixels = vec![0u8; (width * height) as usize];
 
-    for (i, &ch) in ATLAS_CHARS.iter().enumerate() {
+    let text = (TEXT_FIRST..=TEXT_LAST).filter_map(char::from_u32);
+    for (i, ch) in ATLAS_CHARS.iter().copied().chain(text).enumerate() {
         let rows = glyph_bitmap(ch);
         let x_off = i * GLYPH_WIDTH;
         for (y, row) in rows.iter().enumerate() {

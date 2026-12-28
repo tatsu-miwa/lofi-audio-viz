@@ -1,7 +1,7 @@
 use std::f32::consts::TAU;
 use textgroove_core::{
     ATLAS_CHARS, DspAnalyzer, FFT_SIZE, GridSize, GlyphRamp, PALETTES, PRESETS, Quality,
-    build_atlas, downmix_interleaved_to_mono,
+    GridSim, SyntheticSignal, build_atlas, text_glyph, downmix_interleaved_to_mono,
 };
 
 fn sine_wave(freq: f32, sample_rate: u32, len: usize, amp: f32) -> Vec<f32> {
@@ -27,7 +27,9 @@ fn glyph_ramp_maps_extremes_and_monotonic() {
 #[test]
 fn glyph_atlas_dimensions_and_full_block() {
     let atlas = build_atlas();
-    assert_eq!(atlas.glyph_count, ATLAS_CHARS.len() as u32);
+    assert_eq!(atlas.glyph_count, ATLAS_CHARS.len() as u32 + 95);
+    assert_eq!(text_glyph('~'), atlas.glyph_count - 1);
+    assert_eq!(text_glyph('é'), text_glyph('e'));
     assert_eq!(atlas.width, atlas.glyph_count * 8);
     assert_eq!(atlas.height, 8);
     assert_eq!(atlas.pixels.len(), (atlas.width * atlas.height) as usize);
@@ -38,8 +40,8 @@ fn glyph_atlas_dimensions_and_full_block() {
             assert_eq!(atlas.pixels[y * atlas.width as usize + x], 0);
         }
     }
-    // Full block '█' (last glyph) must be completely filled.
-    let last_x = (atlas.glyph_count as usize - 1) * 8;
+    // Full block '█' (last ramp glyph) must be completely filled.
+    let last_x = (ATLAS_CHARS.len() - 1) * 8;
     for y in 0..8 {
         for x in 0..8 {
             assert_eq!(atlas.pixels[y * atlas.width as usize + last_x + x], 255);
@@ -127,4 +129,33 @@ fn quality_and_grid_parsing() {
     assert!("100".parse::<GridSize>().is_err());
     assert!(PALETTES.len() >= 4);
     assert!(PRESETS.len() >= 3);
+}
+
+#[test]
+fn every_preset_draws_something_at_every_quality() {
+    for preset in &PRESETS {
+        for quality in Quality::ALL {
+            let mut sim = GridSim::new(quality.grid_size());
+            let mut signal = SyntheticSignal::new(120.0);
+            for _ in 0..90 {
+                sim.step(&signal.next_features(1.0 / 60.0), preset, 1.0 / 60.0);
+            }
+            let lit = sim.intensities().iter().filter(|&&i| i > 0.1).count();
+            assert!(lit > 20, "{} at {quality} lit only {lit} cells", preset.name);
+            assert!(sim.intensities().iter().all(|i| (0.0..=1.0).contains(i)));
+            assert!(sim.hues().iter().all(|h| h.is_finite()));
+        }
+    }
+}
+
+#[test]
+fn sensitivity_scales_the_response() {
+    let level = |sensitivity: f32| {
+        let mut analyzer = DspAnalyzer::new(48_000);
+        analyzer.set_sensitivity(sensitivity);
+        analyzer.push_mono(&sine_wave(100.0, 48_000, FFT_SIZE, 0.05));
+        analyzer.analyze().bass
+    };
+    assert!(level(2.0) > level(1.0) * 1.5);
+    assert!(level(0.5) < level(1.0) * 0.75);
 }

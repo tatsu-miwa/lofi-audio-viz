@@ -19,7 +19,7 @@ Visualizes live system audio (or a BlackHole loopback device, or a synthetic dem
   - Hann-windowed FFT via `spectrum-analyzer`, 5 perceptual frequency bands + 32 log-spaced bins
   - Adaptive-threshold spectral-flux beat/onset detector
   - 4 built-in limited palettes: CGA 16, Amber CRT, Green CRT, xterm Neon
-  - 4 built-in data-driven presets: Radial Pulse, Plasma Waves, Horizon Spectrum, Matrix Tunnel
+  - 12 built-in data-driven presets: Radial Pulse, Plasma Waves, Horizon Spectrum, Matrix Tunnel, Starfield, Oscilloscope, Fire, Kaleidoscope, Rain, Rotozoomer, Metaballs, Moiré
   - Neighbor advection/blur feedback trails + beat-driven hue shifts & jitter
 
 ## Build & Run
@@ -51,6 +51,7 @@ cargo run --release -- --quality xs --cellmode pixel
 | `-` / `[` | Step grid resolution down |
 | `+` / `=` / `]` | Step grid resolution up |
 | `M` | Toggle `glyph` / `pixel` cell mode |
+| `↑` / `↓` | Raise / lower sensitivity (0.25x to 8x) |
 | `F` | Toggle fullscreen |
 | `Q` / `Esc` | Quit |
 

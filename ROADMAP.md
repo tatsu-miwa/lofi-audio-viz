@@ -1,15 +1,13 @@
 # textgroove roadmap
 
-## v0.1.0 (current)
+## v0.2.0 (current)
 
-Working: system audio capture via ScreenCaptureKit, keyboard controls, 4 presets, 4 palettes.
+Working: system audio capture via ScreenCaptureKit, keyboard controls, 12 presets, 4 palettes, sensitivity adjustment, on-screen status text.
 
 ## Ideas for future versions
 
-- New presets: Starfield, Oscilloscope, Fire, Kaleidoscope, Rain
 - Load presets and palettes from files
 - Make `sck` the default `--input` (currently `demo`)
-- Beat sensitivity control
 - On-screen control panel (keyboard controls are enough for now)
 - Look into projectM / cava for ideas
 

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
-use textgroove_core::{CellMode, GpuCell, GridSize, build_atlas};
+use textgroove_core::{CellMode, GpuCell, GridSize, build_atlas, text_glyph};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
@@ -18,7 +18,13 @@ struct Uniforms {
     rect_w: f32,
     rect_h: f32,
     bg_color: [f32; 4],
+    hud_len: u32,
+    hud_scale: u32,
+    _pad: [u32; 2],
 }
+
+/// Longest status message that can be shown.
+const HUD_CAPACITY: usize = 64;
 
 pub struct Renderer {
     surface: wgpu::Surface<'static>,
@@ -29,6 +35,7 @@ pub struct Renderer {
     bind_group_layout: wgpu::BindGroupLayout,
     uniform_buffer: wgpu::Buffer,
     cell_buffer: wgpu::Buffer,
+    hud_buffer: wgpu::Buffer,
     atlas_view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
     grid_size: GridSize,
@@ -131,6 +138,9 @@ impl Renderer {
             rect_w: 1.0,
             rect_h: 1.0,
             bg_color: [0.0, 0.0, 0.0, 1.0],
+            hud_len: 0,
+            hud_scale: 1,
+            _pad: [0; 2],
         };
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("uniforms"),
@@ -142,6 +152,12 @@ impl Renderer {
         let cell_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("cells"),
             contents: bytemuck::cast_slice(&initial_cells),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let hud_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("hud text"),
+            contents: bytemuck::cast_slice(&[0u32; HUD_CAPACITY]),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
 
@@ -178,6 +194,16 @@ impl Renderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -187,6 +213,7 @@ impl Renderer {
             &uniform_buffer,
             &cell_buffer,
             &atlas_view,
+            &hud_buffer,
         );
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -235,6 +262,7 @@ impl Renderer {
             bind_group_layout,
             uniform_buffer,
             cell_buffer,
+            hud_buffer,
             atlas_view,
             bind_group,
             grid_size,
@@ -248,6 +276,7 @@ impl Renderer {
         uniform_buffer: &wgpu::Buffer,
         cell_buffer: &wgpu::Buffer,
         atlas_view: &wgpu::TextureView,
+        hud_buffer: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("textgroove bind group"),
@@ -264,6 +293,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(atlas_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: hud_buffer.as_entire_binding(),
                 },
             ],
         })
@@ -297,6 +330,7 @@ impl Renderer {
             &self.uniform_buffer,
             &self.cell_buffer,
             &self.atlas_view,
+            &self.hud_buffer,
         );
     }
 
@@ -332,7 +366,25 @@ impl Renderer {
         (rect_x, rect_y, rect_w, rect_h)
     }
 
-    pub fn render(&mut self, cells: &[GpuCell], cell_mode: CellMode, bg_color: [f32; 4]) -> bool {
+    pub fn render(
+        &mut self,
+        cells: &[GpuCell],
+        cell_mode: CellMode,
+        bg_color: [f32; 4],
+        hud: &str,
+    ) -> bool {
+        let mut glyphs = [0u32; HUD_CAPACITY];
+        let mut hud_len = 0;
+        for (slot, ch) in glyphs.iter_mut().zip(hud.chars()) {
+            *slot = text_glyph(ch);
+            hud_len += 1;
+        }
+        self.queue
+            .write_buffer(&self.hud_buffer, 0, bytemuck::cast_slice(&glyphs));
+        // Grow with the window, but shrink if the message would not fit.
+        let fits = self.config.width / ((hud_len + 2) * 8);
+        let hud_scale = (self.config.height / 270).max(2).min(fits).max(1);
+
         let (rect_x, rect_y, rect_w, rect_h) = self.compute_rect(cell_mode);
         let uniforms = Uniforms {
             grid_w: self.grid_size.width,
@@ -347,6 +399,9 @@ impl Renderer {
             rect_w,
             rect_h,
             bg_color,
+            hud_len,
+            hud_scale,
+            _pad: [0; 2],
         };
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
