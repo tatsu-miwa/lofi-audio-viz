@@ -8,7 +8,6 @@ use crate::audio::{AudioProducer, DspWorker, create_audio_ring};
 pub struct BlackholeCapture {
     _stream: Stream,
     pub worker: DspWorker,
-    pub device_name: String,
 }
 
 impl BlackholeCapture {
@@ -84,7 +83,6 @@ impl BlackholeCapture {
         Ok(Self {
             _stream: stream,
             worker,
-            device_name,
         })
     }
 }

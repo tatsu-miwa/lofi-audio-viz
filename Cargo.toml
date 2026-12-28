@@ -20,7 +20,6 @@ cpal = "0.18"
 dasp = { version = "0.11", features = ["signal"] }
 font8x8 = "0.3"
 ringbuf = "0.6"
-rustfft = "6.4"
 spectrum-analyzer = "2.0"
 wgpu = "31"
 winit = "0.30"
